@@ -100,6 +100,35 @@ async function saveSourceBestEffort(source) {
   }
 }
 
+async function saveSources(sources) {
+  const database = await openDatabase();
+  const transaction = database.transaction(sourceStoreName, "readwrite");
+  const store = transaction.objectStore(sourceStoreName);
+  const now = Date.now();
+  for (const source of sources) {
+    store.put({...source, updatedAt: now});
+  }
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Unable to save sources."));
+  });
+}
+
+async function saveSourcesBestEffort(sources) {
+  if (!sources.length) return;
+  const token = state.source.token;
+  const names = sources.map((s) => s.name).filter(Boolean);
+  try {
+    await enqueueStorageTask(async () => {
+      if (!sourceOperationCurrent(token)) return;
+      await saveSources(sources);
+    });
+  } catch (error) {
+    const label = names.length ? names.join(", ") : "sources";
+    setStatus(`Unable to save ${label} for later: ${error.message}`, true);
+  }
+}
+
 function deleteSavedSource(key) {
   return enqueueStorageTask(() => deleteSavedSourceNow(key));
 }
@@ -606,8 +635,8 @@ function copyButton(value) {
 async function readDirectory(handle, prefix = "") {
   const files = [];
   const queue = [{handle, prefix}];
-  while (queue.length) {
-    const current = queue.shift();
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index];
     for await (const [name, child] of current.handle.entries()) {
       if (child.kind === "file") {
         const file = await child.getFile();
@@ -722,15 +751,17 @@ async function openFiles() {
   try {
     const handles = await window.showOpenFilePicker({multiple: true});
     const files = [];
+    const sources = [];
     for (const handle of handles) {
       const file = await handle.getFile();
       const source = {key: `file:${crypto.randomUUID()}`, kind: "file", handle, file, path: file.name, name: file.name};
       state.fileSources.set(file, source);
-      if (!sourceOperationCurrent(token)) return;
-      await saveSourceBestEffort(source);
-      if (!sourceOperationCurrent(token)) return;
+      sources.push(source);
       files.push(file);
+      if (!sourceOperationCurrent(token)) return;
     }
+    if (!sourceOperationCurrent(token)) return;
+    await saveSourcesBestEffort(sources);
     addFiles(files, true);
   } finally {
     finishSourceOperation(token);
@@ -768,6 +799,7 @@ async function saveSelectedFiles(files) {
   const token = beginSourceOperation("loading");
   addFiles(files, true);
   try {
+    const sources = [];
     for (const file of files) {
       const source = {
         key: `snapshot:${crypto.randomUUID()}`,
@@ -777,9 +809,10 @@ async function saveSelectedFiles(files) {
         name: file.name,
       };
       state.fileSources.set(file, source);
-      if (!sourceOperationCurrent(token)) return;
-      await saveSourceBestEffort(source);
+      sources.push(source);
     }
+    if (!sourceOperationCurrent(token)) return;
+    await saveSourcesBestEffort(sources);
   } finally {
     finishSourceOperation(token);
   }

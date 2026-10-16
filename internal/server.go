@@ -237,20 +237,47 @@ func validateCache(w http.ResponseWriter, r *http.Request, info os.FileInfo, ver
 	return false
 }
 
+// storedExtensions lists file extensions whose contents are already
+// compressed. Re-compressing them with Deflate wastes CPU for little or no
+// size reduction, so they are stored verbatim inside the archive.
+var storedExtensions = map[string]bool{
+	".7z": true, ".aac": true, ".apng": true, ".avif": true, ".br": true,
+	".bz2": true, ".docx": true, ".epub": true, ".flac": true, ".gif": true,
+	".gz": true, ".jar": true, ".jpeg": true, ".jpg": true, ".lz": true,
+	".m4a": true, ".m4v": true, ".mkv": true, ".mov": true, ".mp3": true,
+	".mp4": true, ".odp": true, ".ods": true, ".odt": true, ".oga": true,
+	".ogg": true, ".ogv": true, ".opus": true, ".pdf": true, ".png": true,
+	".pptx": true, ".rar": true, ".tar": true, ".tgz": true, ".webm": true,
+	".webp": true, ".xlsx": true, ".xz": true, ".zst": true, ".zip": true,
+}
+
+func compressionMethodFor(name string) uint16 {
+	if storedExtensions[filepath.Ext(name)] {
+		return zip.Store
+	}
+	return zip.Deflate
+}
+
 func serveDirectoryZip(w http.ResponseWriter, r *http.Request, dirPath string) {
 	dirName := filepath.Base(dirPath)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, dirName))
 
 	zipWriter := zip.NewWriter(w)
-	defer zipWriter.Close()
+	defer func() {
+		if err := zipWriter.Close(); err != nil {
+			log.Printf("zip close for %s: %v", dirPath, err)
+		}
+	}()
 
-	filepath.Walk(dirPath, func(filePath string, info os.FileInfo, err error) error {
+	walkErr := filepath.Walk(dirPath, func(filePath string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // skip inaccessible entries
+			log.Printf("zip skip entry %s: %v", filePath, err)
+			return nil // skip inaccessible entries, keep the rest of the archive
 		}
 		relPath, err := filepath.Rel(dirPath, filePath)
 		if err != nil {
+			log.Printf("zip skip entry %s: %v", filePath, err)
 			return nil
 		}
 		if relPath == "." {
@@ -258,28 +285,39 @@ func serveDirectoryZip(w http.ResponseWriter, r *http.Request, dirPath string) {
 		}
 		header, err := zip.FileInfoHeader(info)
 		if err != nil {
+			log.Printf("zip skip entry %s: %v", filePath, err)
 			return nil
 		}
 		header.Name = filepath.ToSlash(relPath)
 		if info.IsDir() {
 			header.Name += "/"
 		}
-		header.Method = zip.Deflate
+		header.Method = compressionMethodFor(relPath)
 		writer, err := zipWriter.CreateHeader(header)
 		if err != nil {
-			return nil
+			// The zip writer itself is broken (typically the client
+			// disconnected); every further entry would fail too, so stop.
+			return err
 		}
 		if info.IsDir() || !info.Mode().IsRegular() {
 			return nil
 		}
 		file, err := os.Open(filePath)
 		if err != nil {
+			log.Printf("zip skip file %s: %v", filePath, err)
 			return nil
 		}
 		defer file.Close()
-		io.Copy(writer, file)
+		if _, err := io.Copy(writer, file); err != nil {
+			// Stream is compromised (client gone or read error mid-entry);
+			// continuing would only write to a broken writer.
+			return err
+		}
 		return nil
 	})
+	if walkErr != nil {
+		log.Printf("zip walk for %s: %v", dirPath, walkErr)
+	}
 }
 
 func renderDirectory(w http.ResponseWriter, r *http.Request, root Root, requestPath string, tmpl *template.Template, projectURL, version string, availableRoots []Root, currentRoot int) {
