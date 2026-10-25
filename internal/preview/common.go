@@ -49,6 +49,8 @@ func PreviewTypeByExtension(filePath string) PreviewType {
 		return PreviewTypeTSV
 	case ".mobi":
 		return PreviewTypeMOBI
+	case ".epub":
+		return PreviewTypeEPUB
 	case ".txt", ".log", ".conf", ".ini", ".properties", ".rst":
 		return PreviewTypeText
 	case ".jsonc", ".yaml", ".yml", ".toml",
@@ -141,7 +143,7 @@ func FileIcon(path string, isDir bool) string {
 		return "📄"
 	case PreviewTypeHTML:
 		return "🌐"
-	case PreviewTypeMOBI:
+	case PreviewTypeMOBI, PreviewTypeEPUB:
 		return "📚"
 	case PreviewTypeJSON:
 		return "🧾"
@@ -239,6 +241,7 @@ const (
 	PreviewTypeTAR      PreviewType = "tar"
 	PreviewTypeTARGZ    PreviewType = "tar-gz"
 	PreviewTypeMOBI     PreviewType = "mobi"
+	PreviewTypeEPUB     PreviewType = "epub"
 )
 
 func previewRawURL(requestPath, rootParam string) string {

@@ -129,6 +129,40 @@ func makePreview(request previewRequest) map[string]any {
 		}
 		response["entries"] = jsEntries
 		return response
+	case preview.PreviewTypeEPUB:
+		meta, err := preview.ParseEPUBBytes(request.Data)
+		if err != nil {
+			response["kind"] = ""
+			response["error"] = "unable to read EPUB: " + err.Error()
+			return response
+		}
+		metaObj := js.Global().Get("Object").New()
+		if meta.Title != "" {
+			metaObj.Set("title", meta.Title)
+		}
+		if meta.Author != "" {
+			metaObj.Set("author", meta.Author)
+		}
+		if meta.Publisher != "" {
+			metaObj.Set("publisher", meta.Publisher)
+		}
+		if meta.Identifier != "" {
+			metaObj.Set("identifier", meta.Identifier)
+		}
+		if meta.PublishingDate != "" {
+			metaObj.Set("publishingDate", meta.PublishingDate)
+		}
+		if meta.Language != "" {
+			metaObj.Set("language", meta.Language)
+		}
+		if meta.Subject != "" {
+			metaObj.Set("subject", meta.Subject)
+		}
+		if meta.Description != "" {
+			metaObj.Set("description", meta.Description)
+		}
+		response["meta"] = metaObj
+		return response
 	}
 
 	prepared, preparedKind, err := preview.PrepareBytesPreview(kind, request.Data, maxPreviewSize)

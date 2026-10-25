@@ -324,7 +324,7 @@ function iconFor(name) {
   if (["zip", "tar", "gz", "tgz"].includes(extension)) return "📦";
   if (["md", "markdown", "org"].includes(extension)) return "📝";
   if (["json", "xml", "csv", "tsv"].includes(extension)) return "🧾";
-  if (extension === "pdf") return "📕";
+  if (["pdf", "epub", "mobi"].includes(extension)) return "📚";
   return "📄";
 }
 
@@ -348,10 +348,12 @@ function isArchive(file) {
   const name = file.name.toLowerCase();
   return file.type === "application/zip" ||
     file.type === "application/x-tar" ||
+    file.type === "application/epub+zip" ||
     name.endsWith(".zip") ||
     name.endsWith(".tar") ||
     name.endsWith(".tar.gz") ||
-    name.endsWith(".tgz");
+    name.endsWith(".tgz") ||
+    name.endsWith(".epub");
 }
 
 function startWorker() {
@@ -543,6 +545,8 @@ function renderResult(body, file, result) {
     body.append(table(result.rows || []));
   } else if (result.kind === "zip" || result.kind === "tar" || result.kind === "tar-gz") {
     body.append(archiveTable(result.entries || []));
+  } else if (result.kind === "epub") {
+    body.append(ebookMeta(result.meta || {}));
   } else if (result.content !== undefined) {
     const pre = document.createElement("pre");
     pre.className = "code";
@@ -600,6 +604,36 @@ function archiveTable(entries) {
   }
   tableElement.append(body);
   return tableElement;
+}
+
+function ebookMeta(meta) {
+  const container = document.createElement("div");
+  container.className = "ebook-meta";
+  const fields = [
+    {key: "title", label: "Title"},
+    {key: "author", label: "Author"},
+    {key: "publisher", label: "Publisher"},
+    {key: "identifier", label: "Identifier"},
+    {key: "publishingDate", label: "Published"},
+    {key: "language", label: "Language"},
+    {key: "subject", label: "Subject"},
+    {key: "description", label: "Description"},
+  ];
+  for (const {key, label} of fields) {
+    if (meta[key]) {
+      const row = document.createElement("div");
+      row.className = "meta-row";
+      const lbl = document.createElement("span");
+      lbl.className = "meta-label";
+      lbl.textContent = label;
+      const val = document.createElement("span");
+      val.className = "meta-value";
+      val.textContent = meta[key];
+      row.append(lbl, val);
+      container.append(row);
+    }
+  }
+  return container;
 }
 
 function message(text, error = false) {

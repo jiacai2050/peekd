@@ -75,3 +75,27 @@ func TestReadArchivePreviewBytesTAR(t *testing.T) {
 		t.Fatalf("entries = %#v, want README.md", entries)
 	}
 }
+
+func TestPreviewTypeByExtension(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path string
+		want PreviewType
+	}{
+		{"book.epub", PreviewTypeEPUB},
+		{"book.EPUB", PreviewTypeEPUB},
+		{"book.mobi", PreviewTypeMOBI},
+		{"file.pdf", PreviewTypePDF},
+		{"file.zip", PreviewTypeZIP},
+		{"file.tar.gz", PreviewTypeTARGZ},
+		{"file.tgz", PreviewTypeTARGZ},
+		{"file.tar", PreviewTypeTAR},
+		{"file.md", PreviewTypeMarkdown},
+	}
+	for _, test := range tests {
+		if got := PreviewTypeByExtension(test.path); got != test.want {
+			t.Errorf("PreviewTypeByExtension(%q) = %q, want %q", test.path, got, test.want)
+		}
+	}
+}

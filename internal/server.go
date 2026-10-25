@@ -500,6 +500,10 @@ func NewHandler(config Config) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse MOBI template: %w", err)
 	}
+	epubTemplate, err := template.ParseFS(config.EmbeddedFiles, "assets/epub.html", "assets/preview-common.html")
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse EPUB template: %w", err)
+	}
 
 	assetsFS, err := fs.Sub(config.EmbeddedFiles, "assets")
 	if err != nil {
@@ -664,6 +668,11 @@ func NewHandler(config Config) (http.Handler, error) {
 		case preview.PreviewTypeMOBI:
 			if err := preview.RenderMOBIPreview(w, mobiTemplate, r.URL.Path, fullPath, info, previewConfig); err != nil {
 				log.Printf("failed to render MOBI preview %s: %v", r.URL.Path, err)
+			}
+
+		case preview.PreviewTypeEPUB:
+			if err := preview.RenderEPUBPreview(w, epubTemplate, r.URL.Path, fullPath, info, previewConfig); err != nil {
+				log.Printf("failed to render EPUB preview %s: %v", r.URL.Path, err)
 			}
 
 		default:

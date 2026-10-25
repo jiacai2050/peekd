@@ -7,7 +7,7 @@ uploading local files to a server.
 Try it online: <https://jiacai2050.github.io/peekd/wasm/>.
 
 Supported previews include text and code, Markdown, Org, JSON, XML, CSV/TSV,
-images, audio/video, PDF, and ZIP/TAR archive listings.
+images, audio/video, PDF, EPUB, and ZIP/TAR archive listings.
 
 ## Run locally
 

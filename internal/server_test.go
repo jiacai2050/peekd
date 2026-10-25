@@ -3,6 +3,7 @@ package internal
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"io/fs"
 	"net"
@@ -36,6 +37,7 @@ var testEmbeddedFiles = fstest.MapFS{
 	"assets/markdown.html":       {Data: []byte("<!doctype html><body>{{.HTML}}</body>")},
 	"assets/org.html":            {Data: []byte("<!doctype html><body>{{.HTML}}</body>")},
 	"assets/mobi.html":           {Data: []byte("<!doctype html><body>mobi {{.FileName}} {{.Title}} {{.Author}} {{.PublishingDate}}</body>")},
+	"assets/epub.html":           {Data: []byte("<!doctype html><body>epub {{.FileName}} {{.Title}} {{.Author}} {{.Publisher}} {{.Identifier}} {{.PublishingDate}} {{.Language}} {{.Subject}} {{.Description}}</body>")},
 	"assets/preview.css":         {Data: []byte("body{}")},
 }
 
@@ -807,6 +809,41 @@ func TestNewHandlerRequiresOrgTemplate(t *testing.T) {
 	}
 }
 
+func TestNewHandlerRequiresEPUBTemplate(t *testing.T) {
+	missingEPUBTemplate := fstest.MapFS{
+		"assets/preview-common.html": {Data: []byte("common")},
+		"assets/text.html":           {Data: []byte("text")},
+		"assets/code.html":           {Data: []byte("code")},
+		"assets/html.html":           {Data: []byte("html")},
+		"assets/directory.html":      {Data: []byte("directory")},
+		"assets/image.html":          {Data: []byte("image")},
+		"assets/media.html":          {Data: []byte("media")},
+		"assets/json.html":           {Data: []byte("json")},
+		"assets/xml.html":            {Data: []byte("xml")},
+		"assets/csv.html":            {Data: []byte("csv")},
+		"assets/pdf.html":            {Data: []byte("pdf")},
+		"assets/archive.html":        {Data: []byte("archive")},
+		"assets/markdown.html":       {Data: []byte("markdown")},
+		"assets/org.html":            {Data: []byte("org")},
+		"assets/mobi.html":           {Data: []byte("mobi")},
+	}
+
+	_, err := NewHandler(Config{
+		Roots:              []string{"."},
+		Addr:               ":0",
+		MaxTextPreviewSize: 4 << 20,
+		Version:            "test",
+		ProjectURL:         "https://example.com",
+		EmbeddedFiles:      fs.FS(missingEPUBTemplate),
+	})
+	if err == nil {
+		t.Fatal("expected epub template parse error, got nil")
+	}
+	if !strings.Contains(err.Error(), "EPUB template") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestOrgFileDefaultsToRaw(t *testing.T) {
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "test.org")
@@ -1065,4 +1102,51 @@ func TestResolveRoots(t *testing.T) {
 			t.Fatalf("unexpected error message: %v", err)
 		}
 	})
+}
+
+func TestEPUBPreview(t *testing.T) {
+	rootDir := t.TempDir()
+	filePath := filepath.Join(rootDir, "book.epub")
+
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	w, err := zw.Create("mimetype")
+	if err != nil {
+		t.Fatalf("create mimetype: %v", err)
+	}
+	w.Write([]byte("application/epub+zip"))
+
+	w, err = zw.Create("META-INF/container.xml")
+	if err != nil {
+		t.Fatalf("create container.xml: %v", err)
+	}
+	w.Write([]byte(`<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>`))
+
+	w, err = zw.Create("content.opf")
+	if err != nil {
+		t.Fatalf("create content.opf: %v", err)
+	}
+	w.Write([]byte(`<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>EPUB Book Title</dc:title><dc:creator>EPUB Author</dc:creator></metadata></package>`))
+	zw.Close()
+
+	if err := os.WriteFile(filePath, buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write epub file: %v", err)
+	}
+
+	handler := mustNewHandler(t, rootDir, 4<<20)
+	request := httptest.NewRequest(http.MethodGet, "/book.epub", nil)
+	request.Header.Set("Sec-Fetch-Dest", "document")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status code = %d, want %d", response.Code, http.StatusOK)
+	}
+	body := response.Body.String()
+	if !strings.Contains(body, "EPUB Book Title") {
+		t.Errorf("expected body to contain title 'EPUB Book Title', got %s", body)
+	}
+	if !strings.Contains(body, "EPUB Author") {
+		t.Errorf("expected body to contain author 'EPUB Author', got %s", body)
+	}
 }

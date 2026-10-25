@@ -4,7 +4,7 @@ ADDR ?= :8090
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 
 run:
-	go run . "$(ROOT)" -addr "$(ADDR)"
+	go run . -addr "$(ADDR)" "$(ROOT)"
 
 build:
 	go build -ldflags "-X main.Version=$(VERSION)" -o $(APP) .
