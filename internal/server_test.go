@@ -25,7 +25,6 @@ var testEmbeddedFiles = fstest.MapFS{
 	"assets/preview-common.html": {Data: []byte(`{{define "preview-header"}}<head><title>{{.FileName}}</title></head>{{end}}{{define "preview-footer"}}<footer>{{.Version}} {{.ProjectURL}}</footer>{{end}}`)},
 	"assets/text.html":           {Data: []byte("<!doctype html><body>{{range .Lines}}{{.}}\n{{end}}</body>")},
 	"assets/code.html":           {Data: []byte("<!doctype html><body>code {{.Content}}</body>")},
-	"assets/html.html":           {Data: []byte("<!doctype html><body>html {{.FileName}}<iframe sandbox srcdoc=\"{{.Content}}\"></iframe></body>")},
 	"assets/directory.html":      {Data: []byte("<!doctype html><body><a href=\"/\">Peekd</a>{{if .HasParent}}<a href=\"../\">Parent directory</a>{{end}}{{range .Entries}}<div class=\"entry\">{{.Name}}|{{.URL}}|{{.FileModeBits}}|{{.Modified}}</div>{{end}}</body>")},
 	"assets/image.html":          {Data: []byte("<!doctype html><body>image {{.FileName}}</body>")},
 	"assets/media.html":          {Data: []byte("<!doctype html><body>media {{.FileName}}</body>")},
@@ -233,10 +232,10 @@ func TestEmptyFetchDestWithoutUpgradeRequestServesRawFile(t *testing.T) {
 	}
 }
 
-func TestHTMLFileUsesSandboxedPreview(t *testing.T) {
+func TestHTMLFileIsServedDirectly(t *testing.T) {
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "page.html")
-	content := []byte("<!doctype html><script>alert('blocked')</script><p>safe preview</p>")
+	content := []byte("<!doctype html><script>console.log('ok')</script><p>direct html</p>")
 	if err := os.WriteFile(filePath, content, 0o600); err != nil {
 		t.Fatalf("write HTML file: %v", err)
 	}
@@ -250,12 +249,11 @@ func TestHTMLFileUsesSandboxedPreview(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status code = %d, want %d", response.Code, http.StatusOK)
 	}
-	body := response.Body.String()
-	if !strings.Contains(body, `iframe sandbox`) {
-		t.Fatalf("expected sandboxed HTML iframe, got %q", body)
+	if !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("content type = %q, want text/html", response.Header().Get("Content-Type"))
 	}
-	if !strings.Contains(body, "safe preview") || !strings.Contains(body, "alert") {
-		t.Fatalf("expected original HTML in srcdoc, got %q", body)
+	if response.Body.String() != string(content) {
+		t.Fatalf("expected original HTML directly, got %q", response.Body.String())
 	}
 }
 
@@ -749,7 +747,6 @@ func TestNewHandlerRequiresMarkdownTemplate(t *testing.T) {
 		"assets/preview-common.html": {Data: []byte("common")},
 		"assets/text.html":           {Data: []byte("text")},
 		"assets/code.html":           {Data: []byte("code")},
-		"assets/html.html":           {Data: []byte("html")},
 		"assets/directory.html":      {Data: []byte("directory")},
 		"assets/image.html":          {Data: []byte("image")},
 		"assets/media.html":          {Data: []byte("media")},
@@ -781,7 +778,6 @@ func TestNewHandlerRequiresOrgTemplate(t *testing.T) {
 		"assets/preview-common.html": {Data: []byte("common")},
 		"assets/text.html":           {Data: []byte("text")},
 		"assets/code.html":           {Data: []byte("code")},
-		"assets/html.html":           {Data: []byte("html")},
 		"assets/directory.html":      {Data: []byte("directory")},
 		"assets/image.html":          {Data: []byte("image")},
 		"assets/media.html":          {Data: []byte("media")},
@@ -814,7 +810,6 @@ func TestNewHandlerRequiresEPUBTemplate(t *testing.T) {
 		"assets/preview-common.html": {Data: []byte("common")},
 		"assets/text.html":           {Data: []byte("text")},
 		"assets/code.html":           {Data: []byte("code")},
-		"assets/html.html":           {Data: []byte("html")},
 		"assets/directory.html":      {Data: []byte("directory")},
 		"assets/image.html":          {Data: []byte("image")},
 		"assets/media.html":          {Data: []byte("media")},

@@ -36,3 +36,10 @@ jobs:
           git push --tags --force \
           https://jiacai2050:${{ secrets.ATOMGIT_TOKEN }}@atomgit.com/${{ github.repository }}.git \
           "refs/remotes/origin/*:refs/heads/*"
+
+      - name: Gitlab
+        if: always()
+        run: |
+          git push --tags --force \
+          https://gitlab-ci-token:${{ secrets.GITLAB_TOKEN }}@gitlab.com/${{ github.repository }}.git \
+          "refs/remotes/origin/*:refs/heads/*"

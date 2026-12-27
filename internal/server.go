@@ -452,10 +452,6 @@ func NewHandler(config Config) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse code template: %w", err)
 	}
-	htmlTemplate, err := template.ParseFS(config.EmbeddedFiles, "assets/html.html", "assets/preview-common.html")
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse HTML template: %w", err)
-	}
 	directoryTemplate, err := template.ParseFS(config.EmbeddedFiles, "assets/directory.html", "assets/preview-common.html")
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse directory template: %w", err)
@@ -594,6 +590,11 @@ func NewHandler(config Config) (http.Handler, error) {
 			previewKind = preview.PreviewTypeByContent(contentType)
 		}
 
+		if previewKind == preview.PreviewTypeHTML {
+			http.ServeFile(w, r, fullPath)
+			return
+		}
+
 		prepared, preparedPreviewType, prepareErr := preview.PrepareTextPreview(previewKind, fullPath, info.Size(), config.MaxTextPreviewSize)
 		if prepareErr != nil {
 			http.Error(w, "unable to read file", http.StatusInternalServerError)
@@ -624,11 +625,6 @@ func NewHandler(config Config) (http.Handler, error) {
 		case preview.PreviewTypeZIP, preview.PreviewTypeTAR, preview.PreviewTypeTARGZ:
 			if err := preview.RenderArchivePreview(w, archiveTemplate, r.URL.Path, fullPath, info, previewConfig); err != nil {
 				http.ServeFile(w, r, fullPath)
-			}
-
-		case preview.PreviewTypeHTML:
-			if err := preview.RenderHTMLPreview(w, htmlTemplate, r.URL.Path, fullPath, info, previewConfig, prepared.Formatted); err != nil {
-				log.Printf("failed to render HTML preview %s: %v", r.URL.Path, err)
 			}
 
 		case preview.PreviewTypeJSON:
