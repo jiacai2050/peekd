@@ -116,16 +116,6 @@ body {
     gap: 8px;
 }
 
-/* === PDF / HTML iframe =================================================== */
-
-.html-frame {
-    background: #ffffff;
-    border: 0;
-    display: block;
-    min-height: calc(100vh - 200px);
-    width: 100%;
-}
-
 /* === Code / text ========================================================= */
 
 pre {
