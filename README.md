@@ -89,6 +89,12 @@ peekd -max-preview-size 8M
 Supported size formats include `4M`, `512K`, `4MiB`, and byte counts such as
 `4194304`.
 
+Serve a static site directory (render `index.html` for directories when present):
+
+```bash
+peekd -index ./dist
+```
+
 Show version information:
 
 ```bash

@@ -257,6 +257,159 @@ func TestHTMLFileIsServedDirectly(t *testing.T) {
 	}
 }
 
+func TestIndexHTMLIsServedDirectlyWithoutRedirect(t *testing.T) {
+	rootDir := t.TempDir()
+	rootContent := []byte("<!doctype html><h1>root index</h1>")
+	if err := os.WriteFile(filepath.Join(rootDir, "index.html"), rootContent, 0o600); err != nil {
+		t.Fatalf("write root index.html: %v", err)
+	}
+	subDir := filepath.Join(rootDir, "sub")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	subContent := []byte("<!doctype html><h1>sub index</h1>")
+	if err := os.WriteFile(filepath.Join(subDir, "index.html"), subContent, 0o600); err != nil {
+		t.Fatalf("write sub index.html: %v", err)
+	}
+
+	handler := mustNewHandler(t, rootDir, 4<<20)
+	tests := []struct {
+		name     string
+		target   string
+		document bool
+		wantBody string
+	}{
+		{name: "root document", target: "/index.html", document: true, wantBody: string(rootContent)},
+		{name: "root raw", target: "/index.html?raw=1", document: true, wantBody: string(rootContent)},
+		{name: "root non-document", target: "/index.html", document: false, wantBody: string(rootContent)},
+		{name: "subdir document", target: "/sub/index.html", document: true, wantBody: string(subContent)},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			if tc.document {
+				request.Header.Set("Sec-Fetch-Dest", "document")
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusOK {
+				t.Fatalf("status code = %d, want %d (Location=%q)", response.Code, http.StatusOK, response.Header().Get("Location"))
+			}
+			if !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") {
+				t.Fatalf("content type = %q, want text/html", response.Header().Get("Content-Type"))
+			}
+			if response.Body.String() != tc.wantBody {
+				t.Fatalf("body = %q, want %q", response.Body.String(), tc.wantBody)
+			}
+		})
+	}
+}
+
+func TestServeIndexOption(t *testing.T) {
+	rootDir := t.TempDir()
+	rootIndex := []byte("<!doctype html><h1>root site</h1>")
+	if err := os.WriteFile(filepath.Join(rootDir, "index.html"), rootIndex, 0o600); err != nil {
+		t.Fatalf("write root index.html: %v", err)
+	}
+	subDir := filepath.Join(rootDir, "v2ex")
+	if err := os.Mkdir(subDir, 0o700); err != nil {
+		t.Fatalf("mkdir v2ex: %v", err)
+	}
+	subIndex := []byte("<!doctype html><h1>v2ex page</h1>")
+	if err := os.WriteFile(filepath.Join(subDir, "index.html"), subIndex, 0o600); err != nil {
+		t.Fatalf("write v2ex index.html: %v", err)
+	}
+	plainDir := filepath.Join(rootDir, "plain")
+	if err := os.Mkdir(plainDir, 0o700); err != nil {
+		t.Fatalf("mkdir plain: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(plainDir, "notes.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write notes.txt: %v", err)
+	}
+
+	// Default (ServeIndex: false) still renders directory listing.
+	defaultHandler := mustNewHandler(t, rootDir, 4<<20)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	res := httptest.NewRecorder()
+	defaultHandler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "index.html") {
+		t.Fatalf("default root expected directory listing, got status=%d body=%q", res.Code, res.Body.String())
+	}
+
+	// With ServeIndex enabled.
+	siteHandler, err := NewHandler(Config{
+		Roots:              []string{rootDir},
+		Addr:               ":0",
+		MaxTextPreviewSize: 4 << 20,
+		ServeIndex:         true,
+		Version:            "test",
+		ProjectURL:         "https://example.com",
+		EmbeddedFiles:      testEmbeddedFiles,
+	})
+	if err != nil {
+		t.Fatalf("new site handler: %v", err)
+	}
+
+	t.Run("root serves index.html", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		res := httptest.NewRecorder()
+		siteHandler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
+		}
+		if res.Body.String() != string(rootIndex) {
+			t.Fatalf("body = %q, want %q", res.Body.String(), string(rootIndex))
+		}
+	})
+
+	t.Run("subdir without trailing slash redirects", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v2ex?foo=bar", nil)
+		res := httptest.NewRecorder()
+		siteHandler.ServeHTTP(res, req)
+		if res.Code != http.StatusFound {
+			t.Fatalf("status = %d, want %d", res.Code, http.StatusFound)
+		}
+		if got := res.Header().Get("Location"); got != "/v2ex/?foo=bar" {
+			t.Fatalf("Location = %q, want %q", got, "/v2ex/?foo=bar")
+		}
+	})
+
+	t.Run("subdir with trailing slash serves index.html", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v2ex/", nil)
+		res := httptest.NewRecorder()
+		siteHandler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
+		}
+		if res.Body.String() != string(subIndex) {
+			t.Fatalf("body = %q, want %q", res.Body.String(), string(subIndex))
+		}
+	})
+
+	t.Run("dir without index.html falls back to directory listing", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/plain/", nil)
+		res := httptest.NewRecorder()
+		siteHandler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "notes.txt") {
+			t.Fatalf("expected directory listing for /plain/, got status=%d body=%q", res.Code, res.Body.String())
+		}
+	})
+
+	t.Run("download zip still works on dir with index.html", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v2ex/?download=zip", nil)
+		res := httptest.NewRecorder()
+		siteHandler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
+		}
+		if res.Header().Get("Content-Type") != "application/zip" {
+			t.Fatalf("Content-Type = %q, want application/zip", res.Header().Get("Content-Type"))
+		}
+	})
+}
+
 func TestXMLFileIsFormatted(t *testing.T) {
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "data.xml")

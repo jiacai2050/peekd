@@ -39,6 +39,7 @@ type Config struct {
 	Roots              []string
 	Addr               string
 	MaxTextPreviewSize int64
+	ServeIndex         bool
 	Version            string
 	ProjectURL         string
 	EmbeddedFiles      fs.FS
@@ -95,6 +96,23 @@ type directoryData struct {
 	Version        string
 	AvailableRoots []Root
 	CurrentRoot    int
+}
+
+func serveRawFile(w http.ResponseWriter, r *http.Request, fullPath string, info os.FileInfo) {
+	file, err := os.Open(fullPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			http.NotFound(w, r)
+		} else if errors.Is(err, fs.ErrPermission) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+		} else {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+		}
+		return
+	}
+	defer file.Close()
+
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
 func detectContentType(filePath string) (string, error) {
@@ -556,16 +574,37 @@ func NewHandler(config Config) (http.Handler, error) {
 			return
 		}
 
-		if validateCache(w, r, info, config.Version) {
-			return
-		}
-
 		if info.IsDir() {
 			if r.URL.Query().Get("download") == "zip" {
 				serveDirectoryZip(w, r, fullPath)
 				return
 			}
+			if config.ServeIndex {
+				indexPath := filepath.Join(fullPath, "index.html")
+				if indexInfo, indexErr := os.Stat(indexPath); indexErr == nil && !indexInfo.IsDir() {
+					if !strings.HasSuffix(r.URL.Path, "/") {
+						target := r.URL.Path + "/"
+						if r.URL.RawQuery != "" {
+							target += "?" + r.URL.RawQuery
+						}
+						http.Redirect(w, r, target, http.StatusFound)
+						return
+					}
+					if validateCache(w, r, indexInfo, config.Version) {
+						return
+					}
+					serveRawFile(w, r, indexPath, indexInfo)
+					return
+				}
+			}
+			if validateCache(w, r, info, config.Version) {
+				return
+			}
 			renderDirectory(w, r, targetRoot, cleanedPath, directoryTemplate, config.ProjectURL, config.Version, availableRoots, targetIndex)
+			return
+		}
+
+		if validateCache(w, r, info, config.Version) {
 			return
 		}
 
@@ -576,7 +615,7 @@ func NewHandler(config Config) (http.Handler, error) {
 		}
 
 		if r.URL.Query().Get("raw") == "1" || !isDocumentRequest(r) {
-			http.ServeFile(w, r, fullPath)
+			serveRawFile(w, r, fullPath, info)
 			return
 		}
 
@@ -591,7 +630,7 @@ func NewHandler(config Config) (http.Handler, error) {
 		}
 
 		if previewKind == preview.PreviewTypeHTML {
-			http.ServeFile(w, r, fullPath)
+			serveRawFile(w, r, fullPath, info)
 			return
 		}
 
@@ -601,7 +640,7 @@ func NewHandler(config Config) (http.Handler, error) {
 			return
 		}
 		if preparedPreviewType == preview.PreviewTypeNone {
-			http.ServeFile(w, r, fullPath)
+			serveRawFile(w, r, fullPath, info)
 			return
 		}
 		previewKind = preparedPreviewType
@@ -624,7 +663,7 @@ func NewHandler(config Config) (http.Handler, error) {
 
 		case preview.PreviewTypeZIP, preview.PreviewTypeTAR, preview.PreviewTypeTARGZ:
 			if err := preview.RenderArchivePreview(w, archiveTemplate, r.URL.Path, fullPath, info, previewConfig); err != nil {
-				http.ServeFile(w, r, fullPath)
+				serveRawFile(w, r, fullPath, info)
 			}
 
 		case preview.PreviewTypeJSON:
@@ -672,7 +711,7 @@ func NewHandler(config Config) (http.Handler, error) {
 			}
 
 		default:
-			http.ServeFile(w, r, fullPath)
+			serveRawFile(w, r, fullPath, info)
 		}
 	})
 
@@ -702,6 +741,7 @@ func Run(config Config) error {
 	}
 	defer listener.Close()
 
+	log.Printf("peekd %s (index=%t, max-preview-size=%s)", config.Version, config.ServeIndex, preview.FormatFileSize(config.MaxTextPreviewSize))
 	if len(roots) == 1 {
 		log.Printf("serving %s", roots[0].Path)
 	} else {

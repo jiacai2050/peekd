@@ -40,6 +40,7 @@ func main() {
 		return nil
 	})
 	showVersion := flag.Bool("version", false, "print version")
+	serveIndex := flag.Bool("index", false, "serve index.html for directories when present")
 	flag.Parse()
 
 	if *showVersion {
@@ -61,6 +62,7 @@ func main() {
 		Roots:              flag.Args(),
 		Addr:               *addr,
 		MaxTextPreviewSize: maxTextPreviewSize,
+		ServeIndex:         *serveIndex,
 		Version:            Version,
 		ProjectURL:         ProjectURL,
 		EmbeddedFiles:      embeddedFiles,

@@ -15,7 +15,7 @@ usage() {
     echo "Options:"
     echo "  -v, --version <ver>      Release version (e.g. v1.0.0), default is latest"
     echo "  -p, --prefix <dir>       Directory to install binary, default is ~/.local/bin"
-    echo "  --china                  Use proxy for downloads"
+    echo "  --china                  Force proxy for downloads (auto-detected if omitted)"
     echo "  -h, --help               Show this help message"
     exit 0
 }
@@ -59,6 +59,50 @@ case "$ARCH" in
     arm64|aarch64) ARCH="arm64" ;;
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
+
+# Detect whether to use China proxy via timezone, falling back to GeoIP when timezone is inconclusive
+detect_china() {
+    tz_info="${TZ:-}"
+    if [ -z "$tz_info" ] && [ -L /etc/localtime ]; then
+        tz_info=$(readlink /etc/localtime 2>/dev/null || true)
+    fi
+    if [ -z "$tz_info" ] && [ -r /etc/timezone ]; then
+        tz_info=$(tr -d '[:space:]' < /etc/timezone 2>/dev/null || true)
+    fi
+
+    case "$tz_info" in
+        *zoneinfo/*) tz_info="${tz_info#*zoneinfo/}" ;;
+    esac
+    tz_info="${tz_info#:}"
+
+    case "$tz_info" in
+        Asia/Shanghai|Asia/Chongqing|Asia/Harbin|Asia/Urumqi|Asia/Kashgar|PRC)
+            echo "Detected China timezone (${tz_info}), using China proxy..."
+            return 0
+            ;;
+        ""|UTC|Etc/UTC|GMT|Etc/GMT|Etc/GMT+0|Etc/GMT-0|Etc/GMT0|Etc/Greenwich|Etc/Universal|Etc/Zulu|Universal|Zulu|POSIX)
+            # Inconclusive timezone (e.g. UTC on servers/containers), fall back to GeoIP
+            ;;
+        */*)
+            # Explicit non-China IANA timezone
+            return 1
+            ;;
+        *)
+            # Ambiguous TZ format, fall back to GeoIP
+            ;;
+    esac
+
+    loc=$(curl -fsSL --connect-timeout 2 --max-time 3 "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null | grep '^loc=' | cut -d= -f2 | tr -d '\r' || true)
+    if [ "$loc" = "CN" ]; then
+        echo "Detected China IP via GeoIP, using China proxy..."
+        return 0
+    fi
+    return 1
+}
+
+if [ "$CHINA" = false ] && detect_china; then
+    CHINA=true
+fi
 
 if [ "$VERSION" = "latest" ]; then
     echo "Resolving latest version..."
